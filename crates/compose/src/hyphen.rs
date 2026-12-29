@@ -27,6 +27,9 @@
 //! `croatian_long_jat_deviation_is_pinned` pins this behaviour — InDesign 2026 shows the same
 //! cvi-jet/bi-jel breaks — so a fix belongs upstream in hyph-utf8, not here.
 //!
+//! Polish is `hyph-pl.tex` 3.0a from hyph-utf8 (Hanna Kołodziejska, Bogusław Jackowski, Marek
+//! Ryćko), MIT, with that file's exception list ([`POLISH_EXCEPTIONS`]), which `hypher` leaves out.
+//!
 //! English lookup order for each word:
 //! 1. the **dictionary** ([`Dictionary::en_us`]) — the public-domain Moby Hyphenator II word list
 //!    by Grady Ward (~160k words), stored compactly in `assets/hyphenation/en-us.dic`; simple
@@ -195,6 +198,13 @@ pub fn discretionary(i: usize, j: usize, item: impl Fn(usize) -> Option<(char, b
     (i.saturating_sub(1)..j).any(|k| item(k).is_some_and(|(c, ..)| c == crate::shape::SOFT_HYPHEN))
 }
 
+/// The exception list of hyph-pl.tex: words its patterns break wrongly. `hypher` embeds only
+/// the patterns, so without this list "przynajmniej" broke as przy-najm-niej.
+const POLISH_EXCEPTIONS: [&str; 20] = [
+    "be-zach", "be-zami", "by-naj-mniej", "gdzie-nie-gdzie", "ina-czej", "na-dal", "ni-gdy", "ni-gdzie", "niech-że", "niech-by",
+    "ow-szem", "pó-łach", "pó-łami", "pó-łek", "pod-ów-czas", "przy-naj-mniej", "skąd-inąd", "tró-jach", "tró-jami", "tró-jek",
+];
+
 /// Unrestricted break points of one lowercase core (letters and `'` only, no leading/trailing `'`).
 fn core_breaks(core: &[char], lang: Lang) -> (Vec<usize>, Source) {
     let n = core.len();
@@ -212,6 +222,12 @@ fn core_breaks(core: &[char], lang: Lang) -> (Vec<usize>, Source) {
             return (pts.into_iter().map(|p| p + ap + 1).collect(), src);
         }
         let s: String = core.iter().collect();
+        if l == hypher::Lang::Polish
+            && let Some(e) = POLISH_EXCEPTIONS.iter().find(|e| e.chars().filter(|&c| c != '-').eq(core.iter().copied()))
+        {
+            let points = e.char_indices().filter(|&(_, c)| c == '-').enumerate();
+            return (points.map(|(k, (at, _))| e[..at].chars().count() - k).collect(), Source::Dictionary);
+        }
         let mut out = Vec::new();
         let mut at = 0;
         let syl: Vec<&str> = hypher::hyphenate_bounded(&s, l, 1, 1).collect();
@@ -844,6 +860,40 @@ mod tests {
         assert_eq!(h("Universidade"), "Uni-ver-si-dade");
         assert_eq!(h("experiência"), "ex-pe-ri-ên-cia");
         assert_eq!(h("pós-graduação"), "pós-gra-du-a-ção", "each part of a compound");
+    }
+
+    /// Polish resolves to the hyph-pl patterns. The expected breaks were computed from
+    /// hyph-pl.tex by a separate Liang implementation, not copied from this program's output.
+    #[test]
+    fn polish_uses_the_hyph_pl_patterns() {
+        let pl = Lang::for_language("Polish").unwrap();
+        assert_eq!(pl, Lang::Patterns(hypher::Lang::Polish));
+        for name in ["$ID/Polish", "pl", "pl_PL", "pl-PL", " polish "] {
+            assert_eq!(Lang::for_language(name), Some(pl), "{name}");
+        }
+        let h = |w: &str| {
+            let pts = hyphen_points_in(w, &Limits::default(), pl);
+            w.chars().enumerate().map(|(i, c)| if pts.contains(&i) { format!("-{c}") } else { c.to_string() }).collect::<String>()
+        };
+        for w in [
+            "wier-szy", "naj-waż-niej-szych", "jed-no-li-te-ro-we", "sa-mo-dziel-nie", "do-świad-cze-nia", "ga-tun-ków",
+            "her-ba-tę", "ty-po-gra-fii", "szczę-ście", "źdźbło", "książ-kach", "przy-go-to-wa-li-śmy",
+            "mię-dzy-na-ro-do-wy", "oko-licz-no-ścio-wy", "WAR-SZA-WA",
+        ] {
+            assert_eq!(h(&w.replace('-', "")), w);
+        }
+        // The exceptions win over the patterns, in capitals too; an inflected form is not an exception.
+        for w in POLISH_EXCEPTIONS {
+            let lim = Limits { min_word: 2, ..Limits::default() };
+            let word = w.replace('-', "");
+            let points = |t: &str| hyphen_points_in(t, &lim, pl).len();
+            assert_eq!(points(&word), w.matches('-').count(), "{w}");
+            assert_eq!(points(&word.to_uppercase()), w.matches('-').count(), "{w} in capitals");
+        }
+        assert_eq!(h("przynajmniej"), "przy-naj-mniej");
+        assert_eq!(h("PRZYNAJMNIEJ"), "PRZY-NAJ-MNIEJ");
+        assert_eq!(h("skądinąd,"), "skąd-inąd,");
+        assert_eq!(h("półek"), "pó-łek");
     }
 
     /// Croatian resolves to the hyph-hr patterns and breaks by the pravopis syllable rules:

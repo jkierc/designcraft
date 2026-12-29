@@ -1,0 +1,36 @@
+# Własna kompilacja designcraft-cli z polskim dzieleniem wyrazów (tylko Linux x86_64).
+name: Polski CLI
+on:
+  push:
+    branches: ["polski-*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: storytold/craft-fonts
+          ref: b076417b5880bd4154bd22f00695b1d28c6bea83
+          path: craft-fonts
+      - run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libfreetype-dev
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustc --version
+      - name: Testy dzielenia wyrazów
+        run: cargo test --locked -p designcraft-compose hyphen -- --nocapture
+      - name: Kompilacja
+        env:
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+        run: cargo build --locked --release -p designcraft-cli
+      - run: |
+          strip target/release/designcraft-cli
+          target/release/designcraft-cli --version
+          cd target/release && sha256sum designcraft-cli | tee designcraft-cli.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: designcraft-cli-polski
+          path: |
+            target/release/designcraft-cli
+            target/release/designcraft-cli.sha256
